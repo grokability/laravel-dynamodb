@@ -1,0 +1,55 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    name: PHPUnit (PHP 8.4)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: curl, dom, mbstring, xml, xmlwriter, zip
+          tools: composer:v2
+          coverage: none
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction
+
+      - name: Run PHPUnit with DynamoDB Local
+        shell: bash
+        env:
+          DYNAMODB_TEST_ENDPOINT: http://127.0.0.1:18000
+        run: |
+          dynamodb_dir=$(mktemp -d)
+          (
+            cd "$dynamodb_dir"
+            archive=dynamodb_local_latest.tar.gz
+            url="https://d1ni2b6xgvw0s0.cloudfront.net/v2.x/$archive"
+            curl --fail --silent --show-error --location --retry 3 "$url" -o "$archive"
+            curl --fail --silent --show-error --location --retry 3 "$url.sha256" -o "$archive.sha256"
+            sha256sum --check "$archive.sha256"
+            tar -xzf "$archive"
+          )
+          java -Djava.library.path="$dynamodb_dir/DynamoDBLocal_lib" \
+            -jar "$dynamodb_dir/DynamoDBLocal.jar" \
+            -inMemory -sharedDb -disableTelemetry -port 18000 &
+          dynamodb_pid=$!
+          trap 'kill "$dynamodb_pid" 2>/dev/null || true' EXIT
+          composer test
